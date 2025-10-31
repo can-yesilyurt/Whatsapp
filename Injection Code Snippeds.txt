@@ -1,0 +1,68 @@
+
+
+CS="$HOME/Desktop/WAr_Test/ChatStorageInj.sqlite"         # the copied/injected ChatStorage
+EX="$HOME/Library/Group Containers/group.net.whatsapp.WhatsApp.shared/ExtChatDB/ExtChatDatabase.sqlite"
+CHATPK=430                                                # <- your target ZWACHATSESSION.Z_PK
+
+# next primary key in ZWAMESSAGE
+NEXT_PK=$(sqlite3 "$CS" "SELECT IFNULL(MAX(Z_PK),0)+1 FROM ZWAMESSAGE;")
+
+# next doc id and sort for that chat
+NEXT_DOCID=$(sqlite3 "$CS" "SELECT IFNULL(MAX(ZDOCID),0)+1 FROM ZWAMESSAGE;")
+NEXT_SORT=$(sqlite3 "$CS" "SELECT IFNULL(MAX(ZSORT),0)+1 FROM ZWAMESSAGE WHERE ZCHATSESSION=$CHATPK;")
+
+# cocoa time (seconds since 2001-01-01)
+NOW_COCOA=$(sqlite3 "$CS" "SELECT strftime('%s','now')-978307200;")
+
+# chat JID
+JID=$(sqlite3 "$CS" "SELECT ZCONTACTJID FROM ZWACHATSESSION WHERE Z_PK=$CHATPK;")
+
+# stanza id: '3A' + 18 hex (uppercase)
+SID="3A$(openssl rand -hex 9 | tr '[:lower:]' '[:upper:]')"
+
+TEXT="Injected_-_Text"
+
+
+sqlite3 "$CS" "                                                               
+INSERT INTO ZWAMESSAGE (                                                                
+  Z_PK, Z_ENT, Z_OPT,               
+  ZCHILDMESSAGESDELIVEREDCOUNT, ZCHILDMESSAGESPLAYEDCOUNT, ZCHILDMESSAGESREADCOUNT,
+  ZDATAITEMVERSION, ZDOCID, ZENCRETRYCOUNT, ZFILTEREDRECIPIENTCOUNT, ZFLAGS, ZGROUPEVENTTYPE,
+  ZISFROMME, ZMESSAGEERRORSTATUS, ZMESSAGESTATUS, ZMESSAGETYPE, ZSORT, ZSPOTLIGHTSTATUS, ZSTARRED,
+  ZCHATSESSION, ZGROUPMEMBER, ZLASTSESSION, ZMEDIAITEM, ZMESSAGEINFO, ZPARENTMESSAGE,
+  ZMESSAGEDATE, ZSENTDATE, ZFROMJID, ZMEDIASECTIONID, ZPHASH, ZPUSHNAME, ZSTANZAID, ZTEXT, ZTOJID
+) VALUES (
+  $NEXT_PK, 9, 7,                                                    
+  0, 0, 0,                                                                  
+  3, $NEXT_DOCID, 0, 0, 16777216, 2,
+  0, 0, 8, 0, $NEXT_SORT, -32768, NULL,
+  $CHATPK, NULL, $CHATPK, 1779, 1156, NULL,
+  $NOW_COCOA, $NOW_COCOA, '$JID', NULL, NULL, 'CjOMk8gGIABIAZABAPABAQ==', '$SID', '$TEXT', NULL
+);
+
+UPDATE ZWACHATSESSION
+SET ZLASTMESSAGE=$NEXT_PK, ZLASTMESSAGEDATE=$NOW_COCOA
+WHERE Z_PK=$CHATPK;
+"
+sqlite3 "$EX" "
+INSERT OR IGNORE INTO thread_id(chat_jid, from_me, key_id, participant_jid, thread_type)
+VALUES ('$JID', 0, '$SID', NULL, 0);
+
+INSERT OR IGNORE INTO thread_messages(
+  stanza_id, thread_key_id, sort, chat_jid, participant_jid, from_me
+)
+VALUES (
+  '$SID',
+  (SELECT id FROM thread_id WHERE chat_jid='$JID' AND key_id='$SID'),
+  (SELECT IFNULL(MAX(sort),0)+1 FROM thread_messages WHERE chat_jid='$JID'),
+  '$JID',
+  NULL,
+  0
+);
+"
+
+
+sqlite3 "$CS" "PRAGMA integrity_check;"
+
+
+
